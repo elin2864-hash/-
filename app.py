@@ -859,7 +859,7 @@ with tab_time:
                     for trace in fig.data:
                         color = COLORS.get(trace.name, PRIMARY)
                         trace.update(line=dict(width=3, color=color,
-                                               dash="dash" if trace.name == "숏폼" else "solid"),
+                                               dash="solid"),
                                      marker=dict(size=8, color=color, line=dict(width=1.2, color=mix_colors(color, TEXT, .22))))
                     polish(fig, 385)
                     fig.update_yaxes(tickformat=RATE_TICK, title=None)
