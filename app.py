@@ -698,24 +698,52 @@ st.markdown(f'<div class="kpi-grid" style="--n:{len(kpis)}">{kpi_html}</div>', u
 # 6. Plotly 공통 테마
 def polish(fig, height=370, legend=True):
     fig.update_layout(
-        template="plotly_white", height=height,
-        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+        template="plotly_white",
+        height=height,
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
         font=dict(family=FONT, size=14, color=TEXT),
         margin=dict(l=16, r=22, t=40 if legend else 20, b=25),
         showlegend=legend,
-        legend=dict(orientation="h", x=0, y=1.08, yanchor="bottom", title_text="", font=dict(size=13),
-                    bgcolor="rgba(0,0,0,0)"),
-      hoverlabel=dict(
-    bgcolor="#FFFFFF",
-    bordercolor="#D1D5DB",
-    font_size=14,
-    font_family=FONT,
-    font_color="#666666"
-),
-    fig.update_xaxes(showgrid=False, zeroline=False, linecolor=BORDER, tickfont=dict(color=MUTED, size=12),
-                     automargin=True, title_font=dict(color=TEXT, size=13))
-    fig.update_yaxes(showgrid=True, gridcolor=GRID, zeroline=False, tickfont=dict(color=MUTED, size=12),
-                     automargin=True, title_font=dict(color=TEXT, size=13))
+        legend=dict(
+            orientation="h",
+            x=0,
+            y=1.08,
+            yanchor="bottom",
+            title_text="",
+            font=dict(size=13),
+            bgcolor="rgba(0,0,0,0)"
+        ),
+        hoverlabel=dict(
+            bgcolor="#FFFFFF",
+            bordercolor="#D1D5DB",
+            font=dict(
+                size=14,
+                family=FONT,
+                color="#666666"
+            )
+        ),
+        title=None
+    )
+
+    fig.update_xaxes(
+        showgrid=False,
+        zeroline=False,
+        linecolor=BORDER,
+        tickfont=dict(color=MUTED, size=12),
+        automargin=True,
+        title_font=dict(color=TEXT, size=13)
+    )
+
+    fig.update_yaxes(
+        showgrid=True,
+        gridcolor=GRID,
+        zeroline=False,
+        tickfont=dict(color=MUTED, size=12),
+        automargin=True,
+        title_font=dict(color=TEXT, size=13)
+    )
+
     return fig
 
 
