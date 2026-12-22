@@ -1,9 +1,9 @@
-# Save this file as .streamlit/config.toml next to app.py.
-# Native Streamlit controls follow the same colors as the dashboard.
+# .streamlit/config.toml — 수정 시 앱을 재시작하세요.
+# Python의 대시보드/차트 색상도 이 테마의 색상을 참조합니다.
 [theme]
 base = "light"
-primaryColor = "#5B68C3"
-backgroundColor = "#F4F6FB"
+primaryColor = "#3C7CEB"
+backgroundColor = "#F7F7F7"
 secondaryBackgroundColor = "#FFFFFF"
-textColor = "#242D45"
+textColor = "#242A33"
 font = "sans serif"
