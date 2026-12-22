@@ -705,9 +705,13 @@ def polish(fig, height=370, legend=True):
         showlegend=legend,
         legend=dict(orientation="h", x=0, y=1.08, yanchor="bottom", title_text="", font=dict(size=13),
                     bgcolor="rgba(0,0,0,0)"),
-        hoverlabel=dict(bgcolor=SURFACE, bordercolor=BORDER, font_size=14, font_family=FONT),
-        title=None,
-    )
+      hoverlabel=dict(
+    bgcolor="#FFFFFF",
+    bordercolor="#D1D5DB",
+    font_size=14,
+    font_family=FONT,
+    font_color="#666666"
+),
     fig.update_xaxes(showgrid=False, zeroline=False, linecolor=BORDER, tickfont=dict(color=MUTED, size=12),
                      automargin=True, title_font=dict(color=TEXT, size=13))
     fig.update_yaxes(showgrid=True, gridcolor=GRID, zeroline=False, tickfont=dict(color=MUTED, size=12),
