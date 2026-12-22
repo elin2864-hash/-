@@ -1,0 +1,9 @@
+# Save this file as .streamlit/config.toml next to app.py.
+# Native Streamlit controls follow the same colors as the dashboard.
+[theme]
+base = "light"
+primaryColor = "#5B68C3"
+backgroundColor = "#F4F6FB"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#242D45"
+font = "sans serif"
