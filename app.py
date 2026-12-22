@@ -8,6 +8,7 @@ from pathlib import Path
 from html import escape
 from io import BytesIO
 from urllib.parse import urlparse
+import re
 
 import numpy as np
 import pandas as pd
@@ -30,17 +31,33 @@ COL_TITLE = "title"
 REQUIRED_COLS = [COL_TYPE, COL_DURATION, COL_DATE, COL_COMMENTS, COL_LIKES, COL_URL]
 DATA_PATH = Path(__file__).resolve().parent / "2237001_강선우_최종 데이터셋.xlsx"
 
-# 참고 이미지 1의 블루·인디고와 화이트 카드 스타일.
-PRIMARY = "#5B68C3"
-TEAL = "#50BCC8"
-TEXT = "#242D45"
-MUTED = "#68748B"
-BORDER = "#E5E8F2"
-GRID = "#EDF0F6"
-BG = "#F4F6FB"
+# 2번 레퍼런스에서 추출한 블루 팔레트: #3C7CEB / #9FC1FC.
+# 기본 색상은 .streamlit/config.toml의 [theme]에서 읽으며, 파일이 없으면 아래 기본값 사용.
+def theme_color(option, fallback):
+    value = st.get_option("theme." + option)
+    return value if isinstance(value, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", value) else fallback
+
+
+def mix_colors(a, b, ratio):
+    """ratio=0이면 a, ratio=1이면 b (디자인용 색상 혼합)."""
+    ac = tuple(int(a[i:i+2], 16) for i in (1, 3, 5))
+    bc = tuple(int(b[i:i+2], 16) for i in (1, 3, 5))
+    return "#" + "".join(f"{round(x*(1-ratio)+y*ratio):02X}" for x, y in zip(ac, bc))
+
+
+PRIMARY = theme_color("primaryColor", "#3C7CEB")
+SOFT_BLUE = "#9FC1FC" if PRIMARY.upper() == "#3C7CEB" else mix_colors(PRIMARY, "#FFFFFF", .47)
+TEXT = theme_color("textColor", "#242A33")
+BG = theme_color("backgroundColor", "#F7F7F7")
+SURFACE = theme_color("secondaryBackgroundColor", "#FFFFFF")
+MUTED = mix_colors(TEXT, "#FFFFFF", .29)
+BORDER = "#E2E7EE"
+GRID = "#E9EDF3"
+TINT = mix_colors(SOFT_BLUE, SURFACE, .78)
+PRIMARY_INK = mix_colors(PRIMARY, "#172A45", .33)
 FONT = "Pretendard, Malgun Gothic, Apple SD Gothic Neo, Noto Sans KR, Arial, sans-serif"
 TYPE_LABELS = {"long": "롱폼", "shorts": "숏폼"}
-COLORS = {"롱폼": PRIMARY, "숏폼": TEAL}
+COLORS = {"롱폼": PRIMARY, "숏폼": SOFT_BLUE}
 LABELS = {
     COL_COMMENTS: "댓글 참여율",
     COL_LIKES: "좋아요 참여율",
@@ -51,118 +68,443 @@ LABELS = {
     COL_TITLE: "영상 제목",
 }
 
-# Streamlit의 기본 UI에 색상, 공간, 타이포그래피를 적용.
-st.markdown("""
+# Streamlit 레이아웃/타이포그래피/색상 디자인 (분석 로직과 분리)
+DASHBOARD_CSS = """
 <style>
-:root { color-scheme: light; }
+/* 디자인 토큰: 기본 테마 색상과 그래프 색상은 위의 Python 설정에서 공유합니다. */
+:root {
+    color-scheme: light;
+    --dash-primary: __PRIMARY__;
+    --dash-soft-blue: __SOFT_BLUE__;
+    --dash-ink: __TEXT__;
+    --dash-muted: __MUTED__;
+    --dash-bg: __BG__;
+    --dash-surface: __SURFACE__;
+    --dash-border: __BORDER__;
+    --dash-grid: __GRID__;
+    --dash-tint: __TINT__;
+    --dash-primary-ink: __PRIMARY_INK__;
+    --dash-space: 1.5rem;
+    --dash-card-pad: 1.65rem;
+    --dash-radius: 18px;
+}
 .stApp {
-    background: #F4F6FB;
-    color: #242D45;
+    background: var(--dash-bg);
+    color: var(--dash-ink);
     font-family: Pretendard, "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", Arial, sans-serif;
 }
-[data-testid="stHeader"] { background: #F4F6FB; height: 2.4rem; }
+[data-testid="stHeader"] {
+    background: var(--dash-bg);
+    height: 2.4rem;
+}
 [data-testid="stMainBlockContainer"], .main .block-container {
-    max-width: 1500px; padding: 3rem 2.6rem 2.5rem;
+    max-width: 1600px;
+    padding: 2.65rem clamp(1.55rem, 3.2vw, 3.8rem) 4rem;
 }
-[data-testid="stVerticalBlock"] { gap: .75rem; }
-[data-testid="stHorizontalBlock"] { gap: 1rem; }
-[data-testid="stVerticalBlockBorderWrapper"] {
-    background: #fff; border-radius: 14px; border-color: #E5E8F2;
-    box-shadow: 0 2px 7px rgba(40,53,93,.035);
+[data-testid="stVerticalBlock"] { gap: 1rem !important; }
+[data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"],
+.main .block-container > [data-testid="stVerticalBlock"] { gap: var(--dash-space) !important; }
+[data-testid="stHorizontalBlock"] { gap: var(--dash-space) !important; }
+[data-testid="stColumn"] { min-width: 0; }
+/* Markdown HTML 래퍼의 기본 -1rem 하단 마진 때문에 실제 카드 사이
+   간격이 줄어들지 않도록 커스텀 UI 요소에 한해 제거합니다. */
+[data-testid="stMarkdownContainer"]:has(> .project-head, > .section-title, > .kpi-grid,
+    > .card-title, > .insight, > .donut-legend, > .footnote) { margin-bottom: 0 !important; }
+/* 4개 필터가 넓은 화면에서도 한 줄로 유지되도록 정확한 비율의 grid 적용. */
+.st-key-surface_filter [data-testid="stHorizontalBlock"] {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1.05fr) minmax(0, 2fr) minmax(0, 1.25fr);
+    align-items: start;
 }
-[data-testid="stVerticalBlockBorderWrapper"] > div { border-color: #E5E8F2; }
-h1,h2,h3,h4,[data-testid="stMarkdownContainer"] p {
-    color: #242D45;
+.st-key-surface_filter [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
+    width: 100% !important; max-width: 100% !important; min-width: 0;
+}
+/* 비교 카드와 구성비 카드의 하단을 같은 선에 맞춤. */
+[data-testid="stHorizontalBlock"]:has(.st-key-surface_comparison):has(.st-key-surface_composition) {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+    align-items: stretch;
+}
+[data-testid="stHorizontalBlock"]:has(.st-key-surface_comparison) > [data-testid="stColumn"] {
+    width: 100% !important; max-width: 100% !important;
+}
+[data-testid="stHorizontalBlock"]:has(.st-key-surface_comparison) > [data-testid="stColumn"] > [data-testid="stVerticalBlock"] {
+    height: 100%;
+}
+[data-testid="stHorizontalBlock"]:has(.st-key-surface_comparison) > [data-testid="stColumn"] > [data-testid="stVerticalBlock"] > [data-testid="stLayoutWrapper"] {
+    flex: 1 1 auto;
+}
+
+
+/* 명도 대비와 가독성을 고려한 기본 텍스트 스케일 */
+h1, h2, h3, h4, [data-testid="stMarkdownContainer"] p {
+    color: var(--dash-ink);
+    font-family: Pretendard, "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", Arial, sans-serif;
     letter-spacing: -.025em;
 }
-[data-testid="stCaptionContainer"] p { color: #68748B !important; font-size: .83rem; }
-[data-testid="stWidgetLabel"] p { font-size: .81rem; font-weight: 700; color: #536078; }
-[data-baseweb="select"] > div, [data-baseweb="input"] {
-    background: #fff !important; border: 1px solid #E0E5F0;
-    border-radius: 8px;
+[data-testid="stMarkdownContainer"] p {
+    font-size: .98rem;
+    line-height: 1.75;
+    overflow-wrap: anywhere;
 }
-[data-baseweb="select"] * , [data-baseweb="input"] input { color: #242D45 !important; }
-[data-baseweb="tab-list"] {
-    gap: .6rem; border-bottom: 1px solid #E0E5EF;
+[data-testid="stCaptionContainer"] p,
+[data-testid="stCaptionContainer"] {
+    color: var(--dash-muted) !important;
+    font-size: .85rem;
+    line-height: 1.7;
+    opacity: 1 !important;
 }
-[data-baseweb="tab"] {
-    padding: .55rem .95rem; color: #68748B; font-weight: 650; font-size: .9rem;
+[data-testid="stWidgetLabel"] p {
+    color: var(--dash-ink);
+    font-size: .9rem;
+    line-height: 1.5;
+    font-weight: 650;
+    margin-bottom: .25rem;
 }
-[data-baseweb="tab"][aria-selected="true"] { color: #5B68C3; }
-[data-baseweb="tab-highlight"] { background: #5B68C3 !important; height: 3px; border-radius: 3px; }
+
+/* 네이티브 Streamlit 입력·버튼·탭 */
+[data-baseweb="select"] > div,
+[data-baseweb="input"] {
+    min-height: 2.95rem;
+    background: var(--dash-surface) !important;
+    border: 1px solid var(--dash-border);
+    border-radius: 10px;
+}
+[data-baseweb="select"] > div:focus-within,
+[data-baseweb="input"]:focus-within {
+    border-color: var(--dash-primary);
+    box-shadow: 0 0 0 3px var(--dash-tint);
+}
+[data-baseweb="select"] * ,
+[data-baseweb="input"] input {
+    font-family: Pretendard, "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", Arial, sans-serif;
+    font-size: .94rem;
+}
+[data-baseweb="select"]:not([aria-disabled="true"]) [role="combobox"],
+[data-baseweb="input"] input { color: var(--dash-ink); }
+[data-baseweb="tab-list"], [role="tablist"] {
+    gap: .25rem;
+    border-bottom: 1px solid var(--dash-border);
+    min-height: 3.2rem;
+}
+[data-baseweb="tab"], [data-testid="stTab"] {
+    padding: .85rem 1.05rem;
+    color: var(--dash-muted);
+    font-weight: 600;
+    font-size: .95rem;
+    white-space: nowrap;
+}
+[data-baseweb="tab"][aria-selected="true"], [data-testid="stTab"][aria-selected="true"] {
+    color: var(--dash-primary-ink);
+    font-weight: 750;
+}
+[data-baseweb="tab-highlight"] {
+    background: var(--dash-primary) !important;
+    height: 3px;
+    border-radius: 3px;
+}
+[data-baseweb="tab-panel"] { padding-top: 1.05rem; }
 [data-testid="stButton"] button, [data-testid="stLinkButton"] a,
 [data-testid="stDownloadButton"] button {
-    border-radius: 8px; font-weight: 650; border-color: #DDE1ED;
+    min-height: 2.9rem;
+    border-radius: 10px;
+    font-size: .93rem;
+    font-weight: 650;
+    border-color: var(--dash-border);
 }
-[data-testid="stButton"] button:hover, [data-testid="stLinkButton"] a:hover {
-    color: #5B68C3; border-color: #5B68C3;
+[data-testid="stButton"] button:hover, [data-testid="stLinkButton"] a:hover,
+[data-testid="stDownloadButton"] button:hover {
+    color: var(--dash-primary-ink);
+    border-color: var(--dash-primary);
+    background: var(--dash-tint);
 }
-[data-testid="stButton"] button[kind="primary"] {
-    background: #5B68C3; border-color: #5B68C3; color: white;
+[data-testid="stDataFrame"] {
+    border-radius: 11px;
+    overflow: hidden;
+    border: 1px solid var(--dash-border);
 }
-[data-testid="stButton"] button[kind="primary"]:hover { background: #4855AE; color: white; }
-[data-testid="stDataFrame"] { border-radius: 9px; overflow: hidden; }
+
+/* 통일된 카드: key를 지정한 컨테이너에서 실제 카드 배경·패딩을 적용.
+   Streamlit의 기본 border 패딩과 중복되지 않도록 border=False 사용. */
+[class*="st-key-surface_"] {
+    background: var(--dash-surface);
+    border: 1px solid var(--dash-border) !important;
+    border-radius: var(--dash-radius);
+    padding: var(--dash-card-pad) !important;
+    box-shadow: 0 3px 14px rgba(27, 42, 64, .035);
+    box-sizing: border-box;
+    min-width: 0;
+}
+.st-key-surface_filter { padding: 1.45rem var(--dash-card-pad) !important; }
+.st-key-surface_comparison,
+.st-key-surface_composition { min-height: 530px; height: 100%; }
+
+/* 프로젝트 제목: 연한 블루 그라데이션은 헤더에만 제한적으로 사용 */
 .project-head {
-    display: flex; align-items: center; justify-content: space-between; gap: 1rem;
-    border-top: 5px solid #5B68C3; border-radius: 14px; 
-    padding: 1.35rem 1.65rem; background: white; border-left: 1px solid #E5E8F2;
-    border-right: 1px solid #E5E8F2; border-bottom: 1px solid #E5E8F2;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 2rem;
+    padding: clamp(1.6rem, 2.55vw, 2.3rem);
+    background: linear-gradient(112deg, var(--dash-surface) 50%, var(--dash-tint) 100%);
+    border: 1px solid var(--dash-border);
+    border-radius: 22px;
+    box-shadow: 0 4px 17px rgba(27, 42, 64, .035);
 }
 .project-copy { min-width: 0; }
-.project-kicker { color: #5B68C3; font-size: .76rem; font-weight: 750; letter-spacing: .06em; }
+.project-kicker {
+    color: var(--dash-primary-ink);
+    font-size: .84rem;
+    font-weight: 750;
+    letter-spacing: .015em;
+    line-height: 1.5;
+}
 .project-head h1 {
-    font-size: clamp(1.65rem, 2.1vw, 2.3rem); margin: .35rem 0 .32rem; 
-    padding: 0; font-weight: 800; line-height: 1.25; word-break: keep-all;
+    font-size: clamp(1.85rem, 2.85vw, 2.7rem);
+    margin: .65rem 0 .65rem;
+    padding: 0;
+    font-weight: 800;
+    line-height: 1.23;
+    letter-spacing: -.045em;
+    word-break: keep-all;
 }
-.project-head p { color: #627087; font-size: .92rem; margin: 0; line-height: 1.55; }
-.project-meta { padding-left: 1.4rem; border-left: 1px solid #E7EAF2; text-align: right; white-space: nowrap; }
-.project-meta b { font-size: .95rem; color: #242D45; }
-.project-meta span { font-size: .77rem; color: #68748B; }
+.project-head p {
+    font-size: 1.04rem;
+    color: var(--dash-muted);
+    margin: 0;
+    line-height: 1.7;
+    word-break: keep-all;
+}
+.project-meta {
+    flex: 0 0 auto;
+    padding-left: 1.8rem;
+    border-left: 1px solid var(--dash-border);
+    text-align: left;
+    line-height: 1.8;
+    white-space: nowrap;
+}
+.project-meta b { font-size: 1.05rem; color: var(--dash-ink); font-weight: 700; }
+.project-meta span { font-size: .85rem; color: var(--dash-muted); }
+
+/* 섹션·카드 제목·설명은 서로 다른 크기로 계층화 */
 .section-title {
-    display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:.3rem;
-    margin: .55rem 0 .1rem;
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: .65rem 1.25rem;
+    padding-top: .65rem;
 }
-.section-title strong { font-size: 1.13rem; line-height: 1.4; letter-spacing: -.025em; color: #242D45; }
-.section-title span { color:#68748B; font-size:.79rem; }
-.card-title { font-weight: 750; font-size: 1.01rem; color: #242D45; letter-spacing: -.02em; margin: 0; }
-.card-desc { font-size: .79rem; color: #68748B; margin-top: .19rem; line-height: 1.5; }
-.kpi-grid { display:grid; grid-template-columns:repeat(var(--n), minmax(0,1fr)); gap:1rem; }
+.section-title strong {
+    font-size: 1.56rem;
+    line-height: 1.4;
+    letter-spacing: -.045em;
+    font-weight: 780;
+    color: var(--dash-ink);
+}
+.section-title span { color: var(--dash-muted); font-size: .875rem; line-height: 1.65; }
+.card-title {
+    font-weight: 750;
+    font-size: 1.24rem;
+    color: var(--dash-ink);
+    letter-spacing: -.035em;
+    line-height: 1.4;
+    margin: 0;
+    word-break: keep-all;
+}
+.card-desc {
+    font-size: .9rem;
+    color: var(--dash-muted);
+    margin-top: .43rem;
+    line-height: 1.7;
+    word-break: keep-all;
+}
+
+/* KPI는 숫자가 가장 먼저 읽히도록, 카드 내부·외부 여백 분리 */
+.kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(var(--n), minmax(0, 1fr));
+    gap: var(--dash-space);
+    padding-bottom: .35rem;
+}
 .kpi {
-    border: 1px solid #E5E8F2; background:#fff; border-radius: 13px; padding: 1rem 1.1rem;
-    box-shadow: 0 2px 7px rgba(40,53,93,.035); min-width:0;
+    display: flex;
+    flex-direction: column;
+    padding: 1.35rem 1.3rem 1.45rem;
+    border: 1px solid var(--dash-border);
+    background: var(--dash-surface);
+    border-radius: var(--dash-radius);
+    box-shadow: 0 3px 14px rgba(27, 42, 64, .035);
+    min-width: 0;
 }
-.kpi-label { display:flex; align-items:center; gap:.45rem; color:#68748B; font-size:.81rem; font-weight:650; }
+.kpi-label {
+    min-height: 2.1rem;
+    display: flex;
+    align-items: center;
+    gap: .55rem;
+    color: var(--dash-ink);
+    font-size: .93rem;
+    font-weight: 680;
+    line-height: 1.45;
+    word-break: keep-all;
+}
 .kpi-symbol {
-    width:1.65rem; height:1.65rem; display:inline-flex; justify-content:center; align-items:center;
-    border-radius:7px; font-size:.89rem; font-weight:750; color:#5B68C3; background:#EEF0FB;
+    flex: 0 0 1.95rem;
+    width: 1.95rem;
+    height: 1.95rem;
+    display: inline-flex;
+    justify-content: center;
+    align-items: center;
+    border-radius: 9px;
+    font-size: 1.05rem;
+    font-weight: 750;
+    color: var(--dash-primary-ink);
+    background: var(--dash-tint);
 }
-.kpi-value { font-size:clamp(1.2rem, 1.8vw, 1.9rem); font-weight:800; letter-spacing:-.045em; margin:.48rem 0 .18rem; color:#242D45; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
-.kpi-sub { color:#68748B; font-size:.75rem; line-height:1.45; }
+.kpi-value {
+    font-size: clamp(1.5rem, 2.15vw, 2.15rem);
+    font-weight: 790;
+    letter-spacing: -.04em;
+    margin: 1rem 0 .6rem;
+    color: var(--dash-ink);
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum";
+    line-height: 1.16;
+    overflow-wrap: anywhere;
+}
+.kpi-sub {
+    color: var(--dash-muted);
+    font-size: .82rem;
+    line-height: 1.65;
+    margin-top: auto;
+    word-break: keep-all;
+}
 .insight {
-    border-left: 3px solid #5B68C3; border-radius: 7px; background: #F0F2FC;
-    padding: .65rem .8rem; color:#414D85; font-size: .82rem; line-height: 1.65;
+    background: var(--dash-tint);
+    border-left: 3px solid var(--dash-primary);
+    border-radius: 9px;
+    padding: .9rem 1rem;
+    color: var(--dash-primary-ink);
+    font-size: .94rem;
+    line-height: 1.8;
+    overflow-wrap: anywhere;
 }
-.insight b { color:#4651A0; }
-.donut-legend { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.5rem .8rem; }
-.donut-item { border-top: 1px solid #EDF0F6; padding-top:.6rem; font-size:.8rem; color:#68748B; }
-.donut-item b { display:block; font-size:1rem; color:#242D45; margin-top:.18rem; font-variant-numeric:tabular-nums; }
-.dot { display:inline-block; width:.55rem; height:.55rem; border-radius:50%; margin-right:.35rem; }
-.footnote { color:#68748B; font-size:.76rem; line-height:1.6; }
-@media(max-width: 1050px) {
-    [data-testid="stMainBlockContainer"], .main .block-container { padding: 2.5rem 1.2rem; }
-    .kpi-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.insight b { color: var(--dash-primary-ink); font-weight: 780; }
+.donut-legend {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: .9rem 1.1rem;
 }
-@media(max-width: 620px) {
-    [data-testid="stMainBlockContainer"], .main .block-container { padding: 2.3rem .8rem; }
-    .project-head { align-items:flex-start; flex-direction:column; padding:1rem; }
-    .project-meta { border-left:0; padding-left:0; text-align:left; }
-    .kpi-grid { gap:.5rem; }
-    .kpi { padding:.8rem; }
-    .kpi-value { font-size:1.3rem; }
-    .kpi-label { font-size:.74rem; gap:.3rem; }
+.donut-item {
+    border-top: 1px solid var(--dash-grid);
+    padding-top: .85rem;
+    font-size: .9rem;
+    color: var(--dash-muted);
+}
+.donut-item b {
+    display: block;
+    font-size: 1.1rem;
+    line-height: 1.5;
+    font-weight: 730;
+    color: var(--dash-ink);
+    margin-top: .35rem;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+.dot {
+    display: inline-block;
+    width: .7rem;
+    height: .7rem;
+    border-radius: 50%;
+    margin-right: .4rem;
+    border: 1px solid rgba(35, 48, 75, .08);
+    vertical-align: -.025rem;
+}
+.footnote {
+    border-top: 1px solid var(--dash-border);
+    margin-top: .8rem;
+    padding-top: 1.15rem;
+    color: var(--dash-muted);
+    font-size: .86rem;
+    line-height: 1.7;
+}
+
+/* 더 작은 화면에서는 카드 개수를 줄여 제목과 숫자가 눌리지 않도록 처리 */
+@media(max-width: 1190px) {
+    .kpi-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+    .kpi-grid > .kpi { grid-column: span 2; }
+    .kpi-grid:has(> .kpi:nth-child(5):last-child) > .kpi:nth-child(n+4),
+    .kpi-grid:has(> .kpi:nth-child(4):last-child) > .kpi { grid-column: span 3; }
+    .kpi-value { font-size: 1.83rem; }
+}
+@media(max-width: 1040px) {
+    .st-key-surface_filter [data-testid="stHorizontalBlock"] {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+@media(max-width: 920px) {
+    :root { --dash-space: 1.2rem; --dash-card-pad: 1.3rem; }
+    .project-head { padding: 1.5rem; gap: 1.2rem; }
+    .project-meta { padding-left: 1.2rem; }
+    .st-key-surface_comparison, .st-key-surface_composition { min-height: 0; height: auto; }
+    .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .kpi-grid > .kpi,
+    .kpi-grid:has(> .kpi:nth-child(5):last-child) > .kpi:nth-child(n+4),
+    .kpi-grid:has(> .kpi:nth-child(4):last-child) > .kpi { grid-column: span 1; }
+    .kpi-grid:has(> .kpi:nth-child(5):last-child) > .kpi:last-child { grid-column: 1 / -1; }
+}
+@media(max-width: 760px) {
+    [data-testid="stHorizontalBlock"] {
+        display: flex !important; flex-direction: column; flex-wrap: nowrap !important;
+        align-items: stretch !important;
+    }
+    [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
+        width: 100% !important; max-width: 100% !important; flex: 0 0 auto !important;
+    }
+    [data-testid="stHorizontalBlock"]:has(.st-key-surface_comparison):has(.st-key-surface_composition) {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+@media(max-width: 680px) {
+    .st-key-surface_filter [data-testid="stHorizontalBlock"] { grid-template-columns: minmax(0, 1fr); }
+    :root { --dash-space: 1.1rem; --dash-card-pad: 1.05rem; }
+    [data-testid="stMainBlockContainer"], .main .block-container {
+        padding: 2.65rem 1rem 2rem;
+    }
+    .project-head { align-items: flex-start; flex-direction: column; padding: 1.3rem; gap: 1.15rem; }
+    .project-head h1 { font-size: 1.85rem; }
+    .project-head p { font-size: .96rem; }
+    .project-meta { border-left: 0; border-top: 1px solid var(--dash-border); padding: .9rem 0 0; width: 100%; text-align: left; }
+    .section-title strong { font-size: 1.4rem; }
+    .card-title { font-size: 1.15rem; }
+    .kpi { padding: 1.05rem .95rem; }
+    .kpi-value { font-size: 1.55rem; }
+    .kpi-label { font-size: .82rem; gap: .4rem; }
+    .kpi-symbol { width: 1.65rem; height: 1.65rem; flex-basis: 1.65rem; font-size: .9rem; }
+    .kpi-sub { font-size: .78rem; }
+    .donut-legend { gap: .7rem; }
+}
+@media(max-width: 370px) {
+    .kpi-grid { grid-template-columns: 1fr; }
+    .kpi-grid > .kpi { grid-column: 1 / -1 !important; }
 }
 </style>
-""", unsafe_allow_html=True)
+"""
+for token, value in {
+    "__PRIMARY__": PRIMARY, "__SOFT_BLUE__": SOFT_BLUE, "__TEXT__": TEXT,
+    "__MUTED__": MUTED, "__BG__": BG, "__SURFACE__": SURFACE,
+    "__BORDER__": BORDER, "__GRID__": GRID, "__TINT__": TINT,
+    "__PRIMARY_INK__": PRIMARY_INK,
+}.items():
+    DASHBOARD_CSS = DASHBOARD_CSS.replace(token, value)
+st.markdown(DASHBOARD_CSS, unsafe_allow_html=True)
+
+
+def surface(key):
+    """네이티브 컨테이너 기반의 UI 카드. 스타일만 변경하며 내용은 유지."""
+    return st.container(border=False, key="surface_" + key)
+
 
 
 def section(name, context=""):
@@ -265,7 +607,7 @@ def date_span(data):
 
 
 # 4. 상단 공통 필터
-with st.container(border=True):
+with surface("filter"):
     a, b, c, d = st.columns([1.15, 1.05, 2.0, 1.25])
     with a:
         chosen_type = st.selectbox("영상 포맷", ["전체"] + type_order)
@@ -354,22 +696,22 @@ st.markdown(f'<div class="kpi-grid" style="--n:{len(kpis)}">{kpi_html}</div>', u
 
 
 # 6. Plotly 공통 테마
-def polish(fig, height=300, legend=True):
+def polish(fig, height=370, legend=True):
     fig.update_layout(
         template="plotly_white", height=height,
         paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-        font=dict(family=FONT, size=12, color=TEXT),
-        margin=dict(l=12, r=20, t=22, b=10),
+        font=dict(family=FONT, size=14, color=TEXT),
+        margin=dict(l=16, r=22, t=40 if legend else 20, b=25),
         showlegend=legend,
-        legend=dict(orientation="h", x=0, y=1.12, title_text="", font=dict(size=12),
+        legend=dict(orientation="h", x=0, y=1.08, yanchor="bottom", title_text="", font=dict(size=13),
                     bgcolor="rgba(0,0,0,0)"),
-        hoverlabel=dict(bgcolor="white", font_size=13, font_family=FONT),
+        hoverlabel=dict(bgcolor=SURFACE, bordercolor=BORDER, font_size=14, font_family=FONT),
         title=None,
     )
-    fig.update_xaxes(showgrid=False, zeroline=False, linecolor=BORDER, tickfont=dict(color=MUTED),
-                     automargin=True, title_font=dict(color=MUTED, size=12))
-    fig.update_yaxes(showgrid=True, gridcolor=GRID, zeroline=False, tickfont=dict(color=MUTED),
-                     automargin=True, title_font=dict(color=MUTED, size=12))
+    fig.update_xaxes(showgrid=False, zeroline=False, linecolor=BORDER, tickfont=dict(color=MUTED, size=12),
+                     automargin=True, title_font=dict(color=TEXT, size=13))
+    fig.update_yaxes(showgrid=True, gridcolor=GRID, zeroline=False, tickfont=dict(color=MUTED, size=12),
+                     automargin=True, title_font=dict(color=TEXT, size=13))
     return fig
 
 
@@ -380,30 +722,32 @@ def chart(fig, key):
 
 # 핵심 비교: 같은 지표 안에서만 막대 길이를 비교하도록 분리
 def comparison_chart():
-    fig = make_subplots(rows=1, cols=2, horizontal_spacing=0.16,
+    fig = make_subplots(rows=2, cols=1, vertical_spacing=0.29,
                         subplot_titles=("평균 댓글 참여율", "평균 좋아요 참여율"))
-    for col_idx, metric in enumerate([COL_COMMENTS, COL_LIKES], start=1):
+    for row_idx, metric in enumerate([COL_COMMENTS, COL_LIKES], start=1):
         values = means[metric].tolist()
         fig.add_trace(go.Bar(
             x=values, y=visible_types, orientation="h",
-            marker=dict(color=[COLORS[t] for t in visible_types]),
+            marker=dict(color=[COLORS[t] for t in visible_types],
+                        line=dict(color=[mix_colors(COLORS[t], TEXT, .12) for t in visible_types], width=.8)),
             text=[fmt_rate(v) for v in values],
+            textfont=dict(size=14, color=TEXT),
             textposition="outside", cliponaxis=False,
             hovertemplate="%{y} · %{x:" + RATE_HOVER + "}<extra></extra>",
-            width=0.52, showlegend=False
-        ), row=1, col=col_idx)
-        # 양수/음수 데이터 모두 나타낼 수 있게 축 여백 확보.
+            width=0.53, showlegend=False
+        ), row=row_idx, col=1)
+        # 축 범위는 각 지표별로 독립 적용하여 기존 비교 방식 그대로 유지.
         minimum, maximum = min(values + [0]), max(values + [0])
         span = maximum - minimum or .001
-        fig.update_xaxes(tickformat=RATE_TICK, showgrid=True,
-                         range=[minimum - (span * .28 if minimum < 0 else 0), maximum + span * .38],
-                         row=1, col=col_idx)
-        fig.update_yaxes(showgrid=False, autorange="reversed", row=1, col=col_idx)
-    polish(fig, height=max(195, 100 + 32 * len(visible_types)), legend=False)
-    fig.update_layout(margin=dict(l=8, r=25, t=40, b=8))
-    fig.update_xaxes(showgrid=True, gridcolor=GRID)
-    fig.update_yaxes(showgrid=False)
-    fig.update_annotations(font=dict(size=13, color=MUTED, family=FONT))
+        fig.update_xaxes(tickformat=RATE_TICK, showgrid=True, nticks=4,
+                         range=[minimum - (span * .35 if minimum < 0 else 0), maximum + span * .45],
+                         row=row_idx, col=1)
+        fig.update_yaxes(showgrid=False, autorange="reversed", row=row_idx, col=1)
+    polish(fig, height=max(285, 168 + 55 * len(visible_types)), legend=False)
+    fig.update_layout(margin=dict(l=10, r=24, t=38, b=22), bargap=.35)
+    fig.update_xaxes(showgrid=True, gridcolor=GRID, tickfont=dict(size=12, color=MUTED))
+    fig.update_yaxes(showgrid=False, tickfont=dict(size=13, color=TEXT))
+    fig.update_annotations(font=dict(size=15, color=TEXT, family=FONT), xanchor="left", x=0)
     return fig
 
 
@@ -419,9 +763,9 @@ def comparison_sentence(metric, label):
     return f"{label}은 <b>{leader}</b> 우세{ratio}"
 
 
-left, right = st.columns([1.8, 1])
+left, right = st.columns([1.6, 1], gap="medium")
 with left:
-    with st.container(border=True):
+    with surface("comparison"):
         card_title("숏폼 vs 롱폼 참여율 비교", "포맷별 평균을 비교합니다. 두 지표의 축 범위는 각각 다릅니다.")
         chart(comparison_chart(), "comparison")
         lines = [comparison_sentence(COL_COMMENTS, "댓글 참여율"),
@@ -433,18 +777,18 @@ with left:
         st.caption("기술통계 기반 비교이며 통계적 유의성이나 인과관계를 의미하지 않습니다.")
 
 with right:
-    with st.container(border=True):
+    with surface("composition"):
         card_title("영상 포맷 구성", "필터에 포함된 영상 수 기준")
         fig = go.Figure(go.Pie(
             labels=visible_types, values=[int(counts[t]) for t in visible_types],
-            hole=.75, sort=False, direction="clockwise",
-            marker=dict(colors=[COLORS[t] for t in visible_types], line=dict(color="white", width=3)),
+            hole=.72, sort=False, direction="clockwise",
+            marker=dict(colors=[COLORS[t] for t in visible_types], line=dict(color=SURFACE, width=4)),
             textinfo="none", hovertemplate="%{label}: %{value:,}개 (%{percent})<extra></extra>"
         ))
-        polish(fig, height=180, legend=False)
+        polish(fig, height=310, legend=False)
         fig.update_layout(margin=dict(l=0, r=0, t=6, b=5),
-                          annotations=[dict(text=f"<b>{len(filtered_df):,}</b><br><span style='font-size:12px;color:{MUTED}'>전체 영상</span>",
-                                            x=.5, y=.5, showarrow=False, font=dict(size=26,color=TEXT))])
+                          annotations=[dict(text=f"<b>{len(filtered_df):,}</b><br><span style='font-size:14px;color:{MUTED}'>전체 영상</span>",
+                                            x=.5, y=.5, showarrow=False, font=dict(size=38,color=TEXT))])
         chart(fig, "donut")
         items = "".join(
             f'<div class="donut-item"><span class="dot" style="background:{COLORS[t]}"></span>{escape(t)}'
@@ -476,12 +820,16 @@ with tab_time:
             (cb, COL_LIKES, "일자별 평균 좋아요 참여율", "daily_likes"),
         ]:
             with pane:
-                with st.container(border=True):
+                with surface(key):
                     card_title(title, "업로드 날짜별 · 영상 포맷별 평균")
                     fig = px.line(daily, x="date_only", y=metric, markers=True, **common,
                                   hover_data={metric: ":" + RATE_HOVER, "영상 수": True})
-                    fig.update_traces(line=dict(width=2.7), marker=dict(size=6))
-                    polish(fig, 310)
+                    for trace in fig.data:
+                        color = COLORS.get(trace.name, PRIMARY)
+                        trace.update(line=dict(width=3, color=color,
+                                               dash="dash" if trace.name == "숏폼" else "solid"),
+                                     marker=dict(size=8, color=color, line=dict(width=1.2, color=mix_colors(color, TEXT, .22))))
+                    polish(fig, 385)
                     fig.update_yaxes(tickformat=RATE_TICK, title=None)
                     fig.update_xaxes(title=None)
                     chart(fig, key)
@@ -490,24 +838,24 @@ with tab_time:
 with tab_length:
     ca, cb = st.columns(2)
     with ca:
-        with st.container(border=True):
+        with surface("hist"):
             card_title("댓글 참여율 분포", "참여율 구간별 영상 수")
             fig = px.histogram(filtered_df, x=COL_COMMENTS, nbins=30, opacity=.72, **common)
-            polish(fig, 340)
+            polish(fig, 385)
             fig.update_layout(barmode="overlay", bargap=.03)
             fig.update_xaxes(tickformat=RATE_TICK)
             fig.update_yaxes(title="영상 수")
             chart(fig, "hist")
             st.caption("분포가 낮은 구간에 몰릴수록 다수의 영상은 참여율이 낮고 일부만 높을 가능성이 있습니다.")
     with cb:
-        with st.container(border=True):
+        with surface("scatter"):
             card_title("영상 길이와 댓글 참여율", "영상별 길이와 댓글 참여율의 관계")
             hover = {COL_COMMENTS: ":" + RATE_HOVER, COL_LIKES: ":" + RATE_HOVER}
             if COL_VIEWS in filtered_df:
                 hover[COL_VIEWS] = ":,.0f"
             fig = px.scatter(filtered_df, x=COL_DURATION, y=COL_COMMENTS, **common, hover_data=hover)
-            fig.update_traces(marker=dict(size=7, opacity=.68, line=dict(width=.4, color="white")))
-            polish(fig, 340)
+            fig.update_traces(marker=dict(size=8, opacity=.72, line=dict(width=.65, color=SURFACE)))
+            polish(fig, 385)
             fig.update_yaxes(tickformat=RATE_TICK)
             chart(fig, "scatter")
             st.caption("영상 길이에 따른 경향을 관찰합니다. 길이와 참여율의 인과관계는 판단하지 않습니다.")
@@ -519,10 +867,10 @@ with tab_box:
         (cb, COL_LIKES, "포맷별 좋아요 참여율 분포", "box_likes"),
     ]:
         with pane:
-            with st.container(border=True):
+            with surface(key):
                 card_title(title, "중앙값 · 사분위 범위 · 개별 영상")
                 fig = px.box(filtered_df, x="type_label", y=metric, points="all", **common)
-                polish(fig, 355, legend=False)
+                polish(fig, 400, legend=False)
                 fig.update_yaxes(tickformat=RATE_TICK, title=None)
                 fig.update_xaxes(title=None)
                 chart(fig, key)
@@ -547,7 +895,7 @@ def safe_video_url(value):
 
 
 with tab_rank:
-    with st.container(border=True):
+    with surface("rank"):
         card_title("상위 10% 영상", "선택 지표의 90퍼센타일 이상인 영상을 확인하고 재생합니다.")
         options = {"댓글 참여율": COL_COMMENTS, "좋아요 참여율": COL_LIKES}
         if COL_VIEWS in filtered_df:
@@ -588,7 +936,7 @@ with tab_rank:
             with video_pane:
                 selected = playlist.iloc[picked]
                 st.markdown("**선택한 영상**")
-                st.write(selected["_title"])
+                st.markdown(f'<div class="card-title">{escape(str(selected["_title"]))}</div>', unsafe_allow_html=True)
                 st.caption(f"{selected['type_label']} · {selected['date_only'] if pd.notna(selected['date_only']) else '날짜 없음'}")
                 url = safe_video_url(selected[COL_URL])
                 if url:
@@ -603,7 +951,7 @@ with tab_rank:
 
 # 9. 기초 통계 및 CSV 다운로드
 with tab_data:
-    with st.container(border=True):
+    with surface("stats"):
         card_title("기초 통계", "필터 적용 데이터의 요약 통계 · 원본 단위")
         metrics = [COL_DURATION, COL_COMMENTS, COL_LIKES]
         st.dataframe(filtered_df[metrics].describe().round(6).rename(columns=LABELS),
@@ -611,7 +959,7 @@ with tab_data:
         grp = filtered_df.groupby("type_label")[metrics].agg(["mean", "median", "std", "count"]).round(6)
         grp.columns = [f"{LABELS[c]} · {dict(mean='평균',median='중앙값',std='표준편차',count='개수')[s]}" for c,s in grp.columns]
         st.dataframe(grp, use_container_width=True)
-    with st.container(border=True):
+    with surface("data"):
         card_title("분석 데이터", f"원본 파일: {source_name}")
         preview_cols = [c for c in [COL_DATE,COL_TYPE,COL_DURATION,COL_COMMENTS,COL_LIKES,COL_VIEWS,COL_URL,COL_TITLE]
                         if c in filtered_df]
